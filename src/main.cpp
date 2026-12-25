@@ -1,287 +1,189 @@
-#include <iostream>
-#include <vector>
-#include <unordered_map>
-#include <fstream>
-#include <sstream>
 #include <algorithm>
-#include <cmath>
 #include <cctype>
-#include<chrono>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <numeric>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
 using namespace std;
+namespace fs = std::filesystem;
 
-/*
- * Clean a line:
- * - convert to lowercase
- * - replace non-alphanumeric chars with space
- */
-string cleanWord(const string &s) {
-    string out;
-    for (char c : s) {
-        if (isalnum((unsigned char)c)) {
-            out.push_back(tolower((unsigned char)c));
-        } else {
-            out.push_back(' ');
+// word -> frequency of that word in each document
+using Index = unordered_map<string, vector<int>>;
+
+// Simple rule-based stemming: "searching" -> "search", "libraries" -> "library"
+string stem(string w) {
+    auto endsWith = [&](const string &s) {
+        return w.size() >= s.size() && w.compare(w.size() - s.size(), s.size(), s) == 0;
+    };
+    size_t n = w.size();
+
+    if (n > 4 && endsWith("ies")) {
+        w.replace(n - 3, 3, "y");
+    } else if ((n > 5 && endsWith("ing")) || (n > 4 && endsWith("ed"))) {
+        w.erase(n - (endsWith("ing") ? 3 : 2));
+        // "runn" -> "run"
+        size_t m = w.size();
+        if (m > 2 && w[m - 1] == w[m - 2] && string("bdgmnprt").find(w[m - 1]) != string::npos) {
+            w.pop_back();
         }
+    } else if (n > 3 && endsWith("s") && !endsWith("ss") && !endsWith("us") && !endsWith("is")) {
+        w.pop_back();
     }
-    return out;
+    return w;
 }
 
-//  *PARSE FILES 
-void parseFiles(const vector<string> &files, unordered_map<string, vector<int>> &termFreq, vector<int> &totalWords) {
+// Lowercase, remove punctuation, split into words and stem them
+vector<string> tokenize(const string &text) {
+    string cleaned;
+    for (unsigned char c : text) {
+        cleaned.push_back(isalnum(c) ? static_cast<char>(tolower(c)) : ' ');
+    }
+    stringstream ss(cleaned);
+    vector<string> words;
+    string w;
+    while (ss >> w) {
+        words.push_back(stem(w));
+    }
+    return words;
+}
+
+// Load every .txt file in the data folder
+vector<string> findFiles() {
+    vector<string> files;
+    for (const string dir : {"data", "../data"}) {
+        if (!fs::is_directory(dir)) continue;
+        for (const auto &entry : fs::directory_iterator(dir)) {
+            if (entry.is_regular_file() && entry.path().extension() == ".txt") {
+                files.push_back(entry.path().string());
+            }
+        }
+        break;
+    }
+    sort(files.begin(), files.end());
+    return files;
+}
+
+void parseFiles(const vector<string> &files, Index &index, vector<int> &docLength) {
     int N = files.size();
-    totalWords.assign(N, 0);
-    for (int file = 0; file < N; file++) {
-        ifstream in(files[file]);
+    docLength.assign(N, 0);
+    for (int d = 0; d < N; d++) {
+        ifstream in(files[d]);
         if (!in.is_open()) {
-            cout << "Error opening: " << files[file] << endl;
+            cout << "Error opening: " << files[d] << "\n";
             continue;
         }
         string line;
         while (getline(in, line)) {
-            string cleaned = cleanWord(line);
-            stringstream ss(cleaned);
-            string w;
-            while (ss >> w) {
-                if (termFreq.find(w) == termFreq.end()) {
-                    termFreq[w] = vector<int>(N, 0);
-                }
-                termFreq[w][file]++;
-                totalWords[file]++;
+            for (const string &w : tokenize(line)) {
+                auto it = index.try_emplace(w, N, 0).first;
+                it->second[d]++;
+                docLength[d]++;
             }
         }
-        in.close();
     }
 }
 
-// *SINGLE WORD SEARCH 
-void searchSingle(const string &word, const vector<string> &files, const unordered_map<string, vector<int>> &termFreq, const vector<int> &totalWords) {
-    if (termFreq.find(word) == termFreq.end()) {
-        cout << "Word '" << word << "' not found in any document.\n";
-        return;
-    }
-    int N = files.size();
-    vector<double> scores(N, 0.0);
-
-    // compute document frequency
-    int df = 0;
-    for(int d = 0; d < N; d++){
-        if(termFreq.at(word)[d] > 0)df++;
-    }
-    if(df == 0){
-        cout << "Word '" << word << "' not found in any document.\n";
-        return;
-    }
-    double idf = log((double)(N + 1) / (df + 1)) + 1.0;
-    for (int d = 0; d < N; d++) {
-        if (totalWords[d] > 0) {
-            double tf = (double)termFreq.at(word)[d] / totalWords[d];
-            scores[d] = tf * idf;
-        }
-    }
-    vector<pair<double,int>> ranking;
-    for (int d = 0; d < N; d++) {
-        ranking.push_back({scores[d], d});
-    }
-    sort(ranking.rbegin(), ranking.rend());
-    cout << "\n * TF-IDF Ranked Results \n";
-    for (auto &p : ranking) {
-        if (p.first > 0.0) {
-            cout << "file " << p.second + 1
-                 << " (" << files[p.second]
-                 << ") --> Score = " << p.first << "\n";
-        }
-    }
+// f = count in document, df = documents containing the word
+double bm25(int f, int df, int len, double avgLen, int N) {
+    const double k1 = 1.2, b = 0.75;
+    double idf = log((N - df + 0.5) / (df + 0.5) + 1.0);
+    return idf * f * (k1 + 1) / (f + k1 * (1 - b + b * len / avgLen));
 }
 
-// * MULTI WORD SEARCH (AND QUERY) 
-void searchMulti(const vector<string> &words, const vector<string> &files, const unordered_map<string, vector<int>> &termFreq, const vector<int> &totalWords) {
-    int N = files.size();
-    // check all words exist
-    for (const auto &w : words) {
-        if (termFreq.find(w) == termFreq.end()) {
-            cout << "Word '" << w << "' not found in any document.\n";
-            return;
-        }
-    }
+// AND query: a document must contain every query word.
+// Returns (score, document id), best first.
+vector<pair<double, int>> search(const vector<string> &words, const Index &index,
+                                 const vector<int> &docLength) {
+    int N = docLength.size();
+    double avgLen = accumulate(docLength.begin(), docLength.end(), 0.0) / N;
+    vector<double> score(N, 0.0);
+    vector<int> matched(N, 0);
 
-    // precompute IDF for each query word
-    unordered_map<string, double> idf;
-    for (const auto &w : words) {
-        int df = 0;
+    for (const string &w : words) {
+        auto it = index.find(w);
+        if (it == index.end()) return {};
+        const vector<int> &freq = it->second;
+        int df = count_if(freq.begin(), freq.end(), [](int x) { return x > 0; });
         for (int d = 0; d < N; d++) {
-            if (termFreq.at(w)[d] > 0) df++;
+            if (freq[d] == 0) continue;
+            score[d] += bm25(freq[d], df, docLength[d], avgLen, N);
+            matched[d]++;
         }
-        idf[w] = log((double)(N + 1) / (df + 1)) + 1.0;
     }
 
-    vector<double> fileScore(N, 0.0);
-
+    vector<pair<double, int>> ranking;
     for (int d = 0; d < N; d++) {
-        if (totalWords[d] == 0) continue;
-
-        bool containsAll = true;
-        double score = 0.0;
-
-        for (const auto &w : words) {
-            if (termFreq.at(w)[d] == 0) {
-                containsAll = false;
-                break;
-            }
-            double tf = (double)termFreq.at(w)[d] / totalWords[d];
-            score += tf * idf[w];
-        }
-
-        if (containsAll) {
-            fileScore[d] = score;
+        if (matched[d] == static_cast<int>(words.size())) {
+            ranking.push_back({score[d], d});
         }
     }
-
-    vector<pair<double,int>> ranking;
-    for (int d = 0; d < N; d++) {
-        ranking.push_back({fileScore[d], d});
-    }
-
-    sort(ranking.rbegin(), ranking.rend());
-
-    cout << "\n* TF-IDF Ranked Results (AND Query) \n";
-    bool found = false;
-    for (auto &p : ranking) {
-        if (p.first > 0.0) {
-            cout << "file " << p.second + 1
-                 << " (" << files[p.second]
-                 << ") --> Score = " << p.first << "\n";
-            found = true;
-        }
-    }
-    if (!found) {
-        cout << "No document contains all query words.\n";
-    }
+    sort(ranking.begin(), ranking.end(), [](const auto &a, const auto &b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    });
+    return ranking;
 }
 
-// * MAIN 
 int main() {
-    vector<string> files = {
-        "../data/doc1.txt",
-        "../data/doc2.txt",
-        "../data/doc3.txt",
-        "../data/doc4.txt",
-        "../data/doc5.txt",
-        "../data/doc6.txt",
-        "../data/doc7.txt",
-        "../data/doc8.txt",
-        "../data/doc9.txt",
-        "../data/doc10.txt",
-        "../data/doc11.txt",
-        "../data/doc12.txt",
-        "../data/doc13.txt",
-        "../data/doc14.txt",
-        "../data/doc15.txt",
-        "../data/doc16.txt",
-        "../data/doc17.txt",
-        "../data/doc18.txt",
-        "../data/doc19.txt",
-        "../data/doc21.txt",
-        "../data/doc22.txt",
-        "../data/doc23.txt",
-        "../data/doc24.txt",
-        "../data/doc25.txt",
-        "../data/doc26.txt",
-        "../data/doc27.txt",
-        "../data/doc28.txt",
-        "../data/doc29.txt",
-        "../data/doc30.txt",
-        "../data/doc31.txt",
-        "../data/doc32.txt",
-        "../data/doc33.txt",
-        "../data/doc34.txt",
-        "../data/doc35.txt",
-        "../data/doc36.txt",
-        "../data/doc37.txt",
-        "../data/doc38.txt",
-        "../data/doc39.txt",
-        "../data/doc40.txt",
-        "../data/doc41.txt",
-        "../data/doc42.txt",
-        "../data/doc43.txt",
-        "../data/doc44.txt",
-        "../data/doc45.txt",
-        "../data/doc46.txt",
-        "../data/doc47.txt",
-        "../data/doc48.txt",
-        "../data/doc49.txt",
-        "../data/doc50.txt",
-        "../data/f1.txt",
-        "../data/f2.txt",
-        "../data/f3.txt",
-        "../data/f4.txt",
-        "../data/f5.txt"
-    };
-
-    unordered_map<string, vector<int>> termFreq;
-    vector<int> totalWords;
-
-    parseFiles(files, termFreq, totalWords);
-
-    int totalIndexedWords = 0;
-    int indexedDocs = 0;
-
-    for(int x : totalWords){
-        totalIndexedWords += x;
-        if(x > 0){
-            indexedDocs++;
-        }
+    vector<string> files = findFiles();
+    if (files.empty()) {
+        cout << "No .txt files found in the data folder.\n";
+        return 1;
     }
 
-    cout << "Documents indexed: " << indexedDocs << "\n";
-    cout << "Unique tokens: " << termFreq.size() << "\n";
-    cout << "Total words indexed: " << totalIndexedWords << "\n";
+    Index index;
+    vector<int> docLength;
+    parseFiles(files, index, docLength);
 
-    long long totalQueryTime = 0;
+    cout << "Documents indexed: " << files.size() << "\n";
+    cout << "Unique tokens: " << index.size() << "\n";
+    cout << "Total words indexed: " << accumulate(docLength.begin(), docLength.end(), 0) << "\n";
+
+    long long totalTime = 0;
     int queryCount = 0;
+    string query;
 
-    while(true){
+    while (true) {
         cout << "\nEnter your search query (or 'exit'): ";
-        string q;
-        getline(cin, q);
+        if (!getline(cin, query) || query == "exit") break;
 
-        if(q == "exit"){
-            break;
-        }
-
-        string cleaned = cleanWord(q);
-        stringstream ss(cleaned);
-        vector<string> queryWords;
-        string w;
-
-        while(ss >> w){
-            queryWords.push_back(w);
-        }
-
-        if(queryWords.empty()){
+        vector<string> words = tokenize(query);
+        if (words.empty()) {
             cout << "No valid words entered.\n";
             continue;
         }
+        // count a repeated query word only once
+        sort(words.begin(), words.end());
+        words.erase(unique(words.begin(), words.end()), words.end());
 
-        auto start = chrono::high_resolution_clock::now();
+        auto start = chrono::steady_clock::now();
+        auto results = search(words, index, docLength);
+        auto end = chrono::steady_clock::now();
+        auto time = chrono::duration_cast<chrono::microseconds>(end - start).count();
 
-        if(queryWords.size() == 1){
-            searchSingle(queryWords[0], files, termFreq, totalWords);
-        }else{
-            searchMulti(queryWords, files, termFreq, totalWords);
+        if (results.empty()) {
+            cout << "No document contains all query words.\n";
+        } else {
+            cout << "\n* BM25 Ranked Results\n";
+            int rank = 1;
+            for (const auto &[s, d] : results) {
+                cout << rank++ << ". " << fs::path(files[d]).filename().string()
+                     << " --> Score = " << s << "\n";
+            }
         }
-
-        auto end = chrono::high_resolution_clock::now();
-        auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
-
-        cout << "Query time: " << duration.count() << " microseconds\n";
-
-        totalQueryTime += duration.count();
+        cout << "Search time: " << time << " microseconds\n";
+        totalTime += time;
         queryCount++;
     }
 
-    if(queryCount > 0){
-        cout << "Average query time: " << (double)totalQueryTime / queryCount << " microseconds\n";
+    if (queryCount > 0) {
+        cout << "\nAverage search time: " << static_cast<double>(totalTime) / queryCount
+             << " microseconds\n";
     }
-
     return 0;
 }
