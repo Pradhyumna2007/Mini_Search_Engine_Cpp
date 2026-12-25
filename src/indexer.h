@@ -1,10 +1,12 @@
 #pragma once
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
-// word -> frequency of that word in each document
-using Index = std::unordered_map<std::string, std::vector<int>>;
+// word -> (document id, count) pairs, only for documents that contain the word
+using Postings = std::vector<std::pair<int, int>>;
+using Index = std::unordered_map<std::string, Postings>;
 
 // Load every .txt file in the data folder
 std::vector<std::string> findFiles();
