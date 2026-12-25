@@ -35,8 +35,12 @@ void parseFiles(const vector<string> &files, Index &index, vector<int> &docLengt
         string line;
         while (getline(in, line)) {
             for (const string &w : tokenize(line)) {
-                auto it = index.try_emplace(w, N, 0).first;
-                it->second[d]++;
+                Postings &postings = index[w];
+                // documents are read in order, so only the last entry can be this one
+                if (postings.empty() || postings.back().first != d) {
+                    postings.push_back({d, 0});
+                }
+                postings.back().second++;
                 docLength[d]++;
             }
         }
