@@ -23,11 +23,10 @@ vector<pair<double, int>> search(const vector<string> &words, const Index &index
     for (const string &w : words) {
         auto it = index.find(w);
         if (it == index.end()) return {};
-        const vector<int> &freq = it->second;
-        int df = count_if(freq.begin(), freq.end(), [](int x) { return x > 0; });
-        for (int d = 0; d < N; d++) {
-            if (freq[d] == 0) continue;
-            score[d] += bm25(freq[d], df, docLength[d], avgLen, N);
+        const Postings &postings = it->second;
+        int df = postings.size();
+        for (const auto &[d, f] : postings) {
+            score[d] += bm25(f, df, docLength[d], avgLen, N);
             matched[d]++;
         }
     }
