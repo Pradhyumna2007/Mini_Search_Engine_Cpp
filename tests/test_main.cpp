@@ -24,9 +24,9 @@ int main() {
 
     // Small index: doc 0, doc 1, doc 2
     Index index = {
-        {"apple", {3, 1, 0}},
-        {"mango", {1, 0, 1}},
-        {"kiwi",  {0, 0, 1}},
+        {"apple", {{0, 3}, {1, 1}}},
+        {"mango", {{0, 1}, {2, 1}}},
+        {"kiwi",  {{2, 1}}},
     };
     vector<int> length = {10, 10, 10};
 
@@ -41,7 +41,7 @@ int main() {
     check(search({"apple", "kiwi"}, index, length).empty(), "no shared document gives no results");
 
     // Same count in a shorter document should score higher
-    auto shorter = search({"apple"}, Index{{"apple", {1, 1}}}, vector<int>{100, 5});
+    auto shorter = search({"apple"}, Index{{"apple", {{0, 1}, {1, 1}}}}, vector<int>{100, 5});
     check(shorter.size() == 2 && shorter[0].second == 1, "shorter document ranks first");
 
     cout << "\n" << (failures == 0 ? "All tests passed." : to_string(failures) + " test(s) failed.") << "\n";
