@@ -63,7 +63,9 @@ int main() {
     cout << "Indexing time: " << indexMs << " ms\n";
     cout << "Average search time: " << searchUs << " microseconds\n";
     cout << "Average matches: " << matches / RUNS << "\n";
-    cout << "Index counts memory: " << index.size() * DOCS * sizeof(int) / (1024 * 1024) << " MB\n";
+    size_t bytes = 0;
+    for (const auto &entry : index) bytes += entry.second.capacity() * sizeof(pair<int, int>);
+    cout << "Index counts memory: " << bytes / (1024.0 * 1024.0) << " MB\n";
 
     fs::remove_all(dir);
 }
