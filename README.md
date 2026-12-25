@@ -1,246 +1,104 @@
-#  DocSeek - Mini Search Engine in C++
+# DocSeek - Mini Search Engine in C++
 
-A command-line search engine built from scratch using C++, demonstrating the core concepts behind real-world information retrieval systems. The project processes multiple text documents, builds an inverted index, and ranks search results using TF–IDF (Term Frequency – Inverse Document Frequency).
-
-This project focuses on the fundamentals of information retrieval, including text preprocessing, indexing, and relevance ranking using only standard C++ libraries.
-
----
+A command-line search engine built from scratch in C++17 using only the standard library. It indexes text documents with a sparse inverted index and ranks results using BM25.
 
 ## Features
 
-* Multi-document indexing from plain `.txt` files
-* Text preprocessing pipeline
-
-  * Lowercasing
-  * Punctuation removal
-  * Tokenization
-  * Rule-based stemming
-* TF–IDF based relevance ranking
-* Single-word queries
-* Multi-word AND-based queries
-* Interactive command-line interface
-* In-memory inverted index implementation
-
----
-
-## Tech Stack
-
-* **Language:** C++
-* **Libraries Used:** Standard Template Library (STL)
-
-  * `unordered_map`
-  * `vector`
-  * `string`
-  * `algorithm`
-  * `fstream`
-* **Interface:** Command Line
-
----
+- Loads every `.txt` file in the `data` folder
+- Lowercasing, punctuation removal and rule-based stemming
+- Single-word and multi-word AND queries
+- BM25 relevance ranking
+- Sparse in-memory inverted index
+- Unit tests and a benchmark
 
 ## Project Structure
 
-```plaintext
-Mini_Search_Engine_Cpp/
-│── src/
-│   └── main.cpp
-│── data/
-│   └── *.txt
-│── README.md
-│── .gitignore
+```text
+├── src/
+│   ├── main.cpp                  # Program flow and query loop
+│   ├── tokenizer.h / .cpp        # Text cleaning and stemming
+│   ├── indexer.h / .cpp          # File loading and index construction
+│   └── ranker.h / .cpp           # AND matching, BM25 and sorting
+├── tests/test_main.cpp           # 10 unit tests
+├── Benchmark/benchmark.cpp       # Speed and memory benchmark
+└── data/                         # Documents to search
 ```
-
----
-
-## Concepts Demonstrated
-
-* Information Retrieval Basics
-* Inverted Indexing
-* TF–IDF Scoring
-* Text Preprocessing
-* File Handling in C++
-* Hash Maps and STL Usage
-* Command-Line Application Design
-
----
-
-## How It Works
-
-### 1. Document Parsing
-
-All text files inside the `data` directory are read line by line using C++ file handling. Each document is assigned a unique document ID for indexing and retrieval.
-
----
-
-### 2. Text Preprocessing
-
-Before indexing, every word passes through a preprocessing pipeline:
-
-* Non-alphanumeric characters are removed
-* Words are converted to lowercase
-* Text is tokenized into individual terms
-* Simple rule-based stemming is applied
-
-This normalization process improves consistency between indexed documents and user queries.
-
----
-
-### 3. Inverted Index Construction
-
-The search engine builds an in-memory inverted index using hash maps.
-
-```cpp
-unordered_map<string, unordered_map<int, int>>
-```
-
-Where:
-
-* **Key** → term/word
-* **Value** → mapping of:
-
-  * document ID
-  * frequency of the term inside that document
-
-This structure enables fast lookup of documents containing specific terms.
-
----
-
-### 4. Query Processing
-
-User queries are processed using the same preprocessing pipeline as the indexed documents.
-
-Supported query types:
-
-* Single-word queries
-* Multi-word AND-based queries
-
-Example:
-
-```plaintext
-machine learning
-```
-
-returns documents containing both `"machine"` and `"learning"`, but not necessarily as an exact phrase.
-
----
-
-### 5. Relevance Ranking using TF–IDF
-
-Each matching document receives a relevance score using TF–IDF.
-
-### Term Frequency (TF)
-
-Measures how often a term appears in a document.
-
-```plaintext
-TF = (Occurrences of term in document) / (Total words in document)
-```
-
----
-
-### Inverse Document Frequency (IDF)
-
-Measures how unique or important a term is across all documents.
-
-```plaintext
-IDF = log((N + 1) / (df + 1)) + 1
-```
-
-Where:
-
-* `N` = total number of documents
-* `df` = number of documents containing the term
-
----
-
-### Final Score
-
-```plaintext
-TF-IDF = TF × IDF
-```
-
-Documents are sorted in descending order of TF–IDF score and displayed to the user.
-
----
-
-## Time Complexity
-
-| Operation          | Complexity                          |
-| ------------------ | ----------------------------------- |
-| Index Construction | O(total words)                      |
-| Query Lookup       | O(query terms × matching documents) |
-| Ranking Results    | O(k log k)                          |
-
-Where `k` is the number of matching documents.
-
----
 
 ## How to Run
 
-### Compile
-
 ```bash
-g++ src/main.cpp -o search
-```
-
-### Execute
-
-```bash
+g++ -std=c++17 -O2 src/*.cpp -o search
 ./search
 ```
 
----
+Type a query, or `exit` to quit.
 
-## Example Queries
+## Tests
 
-```plaintext
-artificial intelligence
-machine learning
-banana
-exit
+```bash
+g++ -std=c++17 tests/test_main.cpp src/tokenizer.cpp src/indexer.cpp src/ranker.cpp -o run_tests
+./run_tests
 ```
 
----
+## Benchmark
 
-## Example Output
-
-```plaintext
-Enter query: machine learning
-
-Results:
-1. doc2.txt   Score: 1.82
-2. doc5.txt   Score: 1.34
+```bash
+g++ -std=c++17 -O2 Benchmark/benchmark.cpp src/tokenizer.cpp src/indexer.cpp src/ranker.cpp -o bench
+./bench
 ```
 
----
+Results on 5,000 generated documents (1.5 million words, 10,000 unique words), measured on a 2-core Linux machine. Timings vary between machines.
+
+| Measure | Dense counts | Sparse index |
+|---|---|---|
+| Memory for index entries | 190 MB | 10.5 MB |
+| Indexing time, including file reading | about 310 ms | about 240 ms |
+| Average two-word search | about 0.29 ms | about 0.26 ms |
+
+Memory figures exclude hash map overhead.
+
+## How It Works
+
+### Inverted index
+
+```cpp
+unordered_map<string, vector<pair<int, int>>>
+```
+
+Each word maps to (document ID, count) pairs, only for documents that contain it.
+
+### Ranking
+
+A document must contain every query word. Its score is the sum of the BM25 score of each word:
+
+```text
+IDF   = ln((N - df + 0.5) / (df + 0.5) + 1)
+score = IDF × f × (k1 + 1) / (f + k1 × (1 - b + b × len / avgLen))
+```
+
+- `f`: occurrences of the word in the document
+- `df`: number of documents containing the word
+- `N`: total number of documents
+- `len`, `avgLen`: document length and average document length
+- `k1 = 1.2`, `b = 0.75`
+
+## Limitations
+
+- The stemmer is basic. For example, "making" becomes "mak" and does not match "make".
+- Words in a query can appear anywhere in a document; phrase search is not supported.
+- Only English letters and digits are reliably handled.
+- The index is rebuilt each time the program starts.
 
 ## Future Improvements
 
-* Phrase search using positional indexing
-* Boolean queries (`AND`, `OR`, `NOT`)
-* Improved stemming or lemmatization
-* Persistent index storage
-* JSON-based output
-* Web or GUI frontend
-* Support for larger document collections
-
----
+- Phrase search using word positions
+- Saving the index to disk
+- Returning only the top results using a heap
 
 ## Author
 
-**Pradhyumna Gopisetti**
-
-GitHub: https://github.com/Pradhyumna2007
-
----
+**Pradhyumna Gopisetti** - [GitHub](https://github.com/Pradhyumna2007)
 
 ## License
 
 This project is open-source and available under the MIT License.
-
----
-
-## Notes
-
-This project is intended for educational purposes and focuses on clarity, correctness, and understanding of search engine fundamentals rather than large-scale optimization.
-
-
